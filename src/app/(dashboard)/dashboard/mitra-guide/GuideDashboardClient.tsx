@@ -83,8 +83,11 @@ export default function GuideDashboardClient({ guideProfile, userData, bookings,
   const [isAvailable, setIsAvailable] = useState(guideProfile.is_available)
   const [isEditing, setIsEditing] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [isConvertingFoto, setIsConvertingFoto] = useState(false)
+  const [isConvertingGaleri, setIsConvertingGaleri] = useState(false)
   const [state, setState] = useState<ActionState>(null)
   const [isPendingToggle, startToggleTransition] = useTransition()
+  const isConverting = isConvertingFoto || isConvertingGaleri
 
   // ── STATE FOTO PROFIL ─────────────────────────────────────────────────
   // fotoProfil: objek File yang dipilih user (belum di-upload, untuk preview lokal)
@@ -134,29 +137,61 @@ export default function GuideDashboardClient({ guideProfile, userData, bookings,
 
   // Handler saat user memilih foto profil baru
   const handleFotoProfilChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.files?.[0]
+    const input = e.target
+    const raw = input.files?.[0]
     if (!raw) return
-    // Konversi HEIC/HEIF → JPEG sebelum preview dan upload
-    const file = await convertHeicToJpeg(raw)
-    // Revoke object URL sebelumnya agar tidak memory leak
-    if (fotoProfilPreview && fotoProfilPreview.startsWith('blob:')) {
-      URL.revokeObjectURL(fotoProfilPreview)
+    setState(null)
+    setIsConvertingFoto(true)
+    try {
+      // Konversi HEIC/HEIF → JPEG sebelum preview dan upload
+      const file = await convertHeicToJpeg(raw)
+      // Revoke object URL sebelumnya agar tidak memory leak
+      if (fotoProfilPreview && fotoProfilPreview.startsWith('blob:')) {
+        URL.revokeObjectURL(fotoProfilPreview)
+      }
+      setFotoProfil(file)
+      setFotoProfilPreview(URL.createObjectURL(file))
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memproses foto profil.'
+      setState({ error: msg })
+    } finally {
+      setIsConvertingFoto(false)
+      input.value = ''
     }
-    setFotoProfil(file)
-    setFotoProfilPreview(URL.createObjectURL(file))
   }
 
   // Handler saat user memilih file-file galeri baru
   const handleGaleriChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const rawFiles = Array.from(e.target.files || [])
+    const input = e.target
+    const rawFiles = Array.from(input.files || [])
     if (rawFiles.length === 0) return
-    // Konversi semua file HEIC/HEIF → JPEG secara paralel
-    const files = await Promise.all(rawFiles.map(convertHeicToJpeg))
-    // Revoke object URL lama
-    galeriPreviews.forEach((url) => URL.revokeObjectURL(url))
-    const previews = files.map((f) => URL.createObjectURL(f))
-    setGaleriFiles(files)
-    setGaleriPreviews(previews)
+    setState(null)
+    setIsConvertingGaleri(true)
+    try {
+      // Konversi file HEIC/HEIF → JPEG secara berurutan agar hemat memori
+      const converted: File[] = []
+      const errors: string[] = []
+      for (const raw of rawFiles) {
+        try {
+          converted.push(await convertHeicToJpeg(raw))
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : `Gagal memproses "${raw.name}".`)
+        }
+      }
+      if (converted.length > 0) {
+        // Revoke object URL lama
+        galeriPreviews.forEach((url) => URL.revokeObjectURL(url))
+        const previews = converted.map((f) => URL.createObjectURL(f))
+        setGaleriFiles(converted)
+        setGaleriPreviews(previews)
+      }
+      if (errors.length > 0) {
+        setState({ error: errors.join(' ') })
+      }
+    } finally {
+      setIsConvertingGaleri(false)
+      input.value = ''
+    }
   }
 
   // Hapus satu item dari pratinjau galeri baru
@@ -509,27 +544,35 @@ export default function GuideDashboardClient({ guideProfile, userData, bookings,
                         <label
                           htmlFor="foto_profil_input"
                           className={`flex items-center gap-2 px-4 py-2.5 rounded-lg border text-xs font-semibold transition-colors w-full
-                            ${isEditing
+                            ${isEditing && !isConvertingFoto
                               ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer dark:border-slate-700 dark:bg-slate-950 dark:hover:bg-slate-900 dark:text-slate-300'
                               : 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed dark:border-slate-800 dark:bg-slate-900/50 opacity-60'
                             }`}
                         >
-                          <Camera className="w-3.5 h-3.5 flex-shrink-0 text-emerald-500" />
+                          {isConvertingFoto ? (
+                            <RefreshCw className="w-3.5 h-3.5 flex-shrink-0 text-emerald-500 animate-spin" />
+                          ) : (
+                            <Camera className="w-3.5 h-3.5 flex-shrink-0 text-emerald-500" />
+                          )}
                           <span className="truncate">
-                            {fotoProfil ? fotoProfil.name : 'Pilih foto profil baru…'}
+                            {isConvertingFoto
+                              ? 'Mengonversi foto HEIC…'
+                              : fotoProfil
+                              ? fotoProfil.name
+                              : 'Pilih foto profil baru…'}
                           </span>
                         </label>
                         <input
                           id="foto_profil_input"
                           type="file"
-                          accept="image/*,.heic,.heif"
-                          disabled={!isEditing}
+                          accept="image/*,.heic,.heif,.hif"
+                          disabled={!isEditing || isConvertingFoto}
                           onChange={handleFotoProfilChange}
                           className="sr-only"
-                          tabIndex={isEditing ? 0 : -1}
+                          tabIndex={isEditing && !isConvertingFoto ? 0 : -1}
                         />
                         <p className="text-slate-400 text-[10px] mt-1.5 leading-relaxed">
-                          Format: JPG, PNG, WebP. Preview langsung ditampilkan di sini dan kartu pratinjau kanan.
+                          Format: JPG, PNG, WebP, HEIC (otomatis dikonversi ke JPG). Preview langsung ditampilkan di sini dan kartu pratinjau kanan.
                         </p>
                       </div>
                     </div>
@@ -586,14 +629,20 @@ export default function GuideDashboardClient({ guideProfile, userData, bookings,
                     <label
                       htmlFor="galeri_input"
                       className={`flex items-center gap-2 px-4 py-2.5 rounded-lg border text-xs font-semibold transition-colors w-full mb-3
-                        ${isEditing
+                        ${isEditing && !isConvertingGaleri
                           ? 'border-dashed border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-600 cursor-pointer dark:text-emerald-400 dark:border-emerald-500/30'
                           : 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed dark:border-slate-800 dark:bg-slate-900/50 opacity-60'
                         }`}
                     >
-                      <ImageIcon className="w-3.5 h-3.5 flex-shrink-0" />
+                      {isConvertingGaleri ? (
+                        <RefreshCw className="w-3.5 h-3.5 flex-shrink-0 animate-spin" />
+                      ) : (
+                        <ImageIcon className="w-3.5 h-3.5 flex-shrink-0" />
+                      )}
                       <span>
-                        {galeriFiles.length > 0
+                        {isConvertingGaleri
+                          ? 'Mengonversi foto HEIC…'
+                          : galeriFiles.length > 0
                           ? `${galeriFiles.length} foto dipilih`
                           : 'Pilih beberapa foto sekaligus…'}
                       </span>
@@ -601,12 +650,12 @@ export default function GuideDashboardClient({ guideProfile, userData, bookings,
                     <input
                       id="galeri_input"
                       type="file"
-                      accept="image/*,.heic,.heif"
+                      accept="image/*,.heic,.heif,.hif"
                       multiple
-                      disabled={!isEditing}
+                      disabled={!isEditing || isConvertingGaleri}
                       onChange={handleGaleriChange}
                       className="sr-only"
-                      tabIndex={isEditing ? 0 : -1}
+                      tabIndex={isEditing && !isConvertingGaleri ? 0 : -1}
                     />
 
                     {/* Galeri tersimpan di DB — tampil saat mode view maupun edit */}
@@ -683,7 +732,7 @@ export default function GuideDashboardClient({ guideProfile, userData, bookings,
                           className="bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-sm font-bold px-6 py-2.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50 dark:bg-slate-950 dark:border-slate-800 dark:hover:bg-slate-900 dark:text-slate-300">
                           Batal
                         </button>
-                        <button type="submit" disabled={isSaving}
+                        <button type="submit" disabled={isSaving || isConverting}
                           className="bg-emerald-500 hover:bg-emerald-600 active:bg-emerald-700 text-slate-950 text-sm font-bold px-6 py-2.5 rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50">
                           {isSaving
                             ? <div className="w-5 h-5 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />

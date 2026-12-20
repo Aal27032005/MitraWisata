@@ -5,7 +5,7 @@ import { createWisataAction, updateWisataAction, deleteWisataAction } from './ac
 import {
   Landmark, Plus, Edit2, Trash2, X, Compass, DollarSign, Users,
   AlertCircle, BarChart3, Ticket, TrendingUp, Calendar, CalendarCheck, Camera, ImageIcon,
-  ChevronLeft,
+  ChevronLeft, RefreshCw,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -56,6 +56,16 @@ export default function WisataDashboardClient({ wisataList, bookings, activeTab:
   const [editGaleriPreviews, setEditGaleriPreviews] = useState<string[]>([])
   // URL galeri tersimpan yang masih aktif di modal Edit (dikurangi saat user klik hapus)
   const [editActiveGaleriUrls, setEditActiveGaleriUrls] = useState<string[]>([])
+
+  // State status konversi HEIC dan pesan error upload/konversi
+  const [isConvertingCreateFoto, setIsConvertingCreateFoto] = useState(false)
+  const [isConvertingCreateGaleri, setIsConvertingCreateGaleri] = useState(false)
+  const [isConvertingEditFoto, setIsConvertingEditFoto] = useState(false)
+  const [isConvertingEditGaleri, setIsConvertingEditGaleri] = useState(false)
+  const [createUploadError, setCreateUploadError] = useState<string | null>(null)
+  const [editUploadError, setEditUploadError] = useState<string | null>(null)
+  const isConvertingCreate = isConvertingCreateFoto || isConvertingCreateGaleri
+  const isConvertingEdit = isConvertingEditFoto || isConvertingEditGaleri
 
   // Sinkronkan tab dari URL (saat navigasi Navbar)
   useEffect(() => {
@@ -166,6 +176,7 @@ export default function WisataDashboardClient({ wisataList, bookings, activeTab:
     setSelectedWisata(wisata)
     setEditFotoFile(null)
     setEditFotoPreview(getCoverPhoto(wisata) || null)
+    setEditUploadError(null)
     // Inisialisasi galeri aktif dari data wisata (slice(1) karena index 0 adalah foto utama)
     setEditActiveGaleriUrls(wisata.foto_urls?.slice(1) ?? [])
     // Reset galeri baru (galeri lama tetap ada di editActiveGaleriUrls)
@@ -471,14 +482,15 @@ export default function WisataDashboardClient({ wisataList, bookings, activeTab:
                 <Landmark className="w-5 h-5 text-emerald-400" />
                 Tambah Wisata Baru
               </h2>
-              <button onClick={() => setIsCreateOpen(false)} className="text-slate-500 hover:text-slate-950 cursor-pointer dark:text-slate-400 dark:hover:text-white">
+              <button onClick={() => { setIsCreateOpen(false); setCreateUploadError(null) }} className="text-slate-500 hover:text-slate-950 cursor-pointer dark:text-slate-400 dark:hover:text-white">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form action={createFormAction} className="p-6 space-y-4">
-              {createState?.error && (
+              {(createState?.error || createUploadError) && (
                 <div className="bg-red-500/15 border border-red-500/30 text-red-400 text-xs p-3 rounded-lg flex items-center gap-2 font-medium">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0" />{createState.error}
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{createUploadError || createState?.error}</span>
                 </div>
               )}
               <div>
@@ -512,25 +524,46 @@ export default function WisataDashboardClient({ wisataList, bookings, activeTab:
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <label htmlFor="create_foto_input" className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer transition-colors dark:border-slate-700 dark:bg-slate-950 dark:hover:bg-slate-900 dark:text-slate-300">
-                      <Camera className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
-                      <span className="truncate">{createFotoFile ? createFotoFile.name : 'Pilih foto destinasi…'}</span>
+                    <label htmlFor="create_foto_input" className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${isConvertingCreateFoto ? 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed dark:border-slate-800 dark:bg-slate-900/50 opacity-60' : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer dark:border-slate-700 dark:bg-slate-950 dark:hover:bg-slate-900 dark:text-slate-300'}`}>
+                      {isConvertingCreateFoto ? (
+                        <RefreshCw className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0 animate-spin" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {isConvertingCreateFoto
+                          ? 'Mengonversi foto HEIC…'
+                          : createFotoFile
+                          ? createFotoFile.name
+                          : 'Pilih foto destinasi…'}
+                      </span>
                     </label>
                     <input
                       id="create_foto_input"
                       type="file"
-                      accept="image/*,.heic,.heif"
+                      accept="image/*,.heic,.heif,.hif"
+                      disabled={isConvertingCreateFoto}
                       className="sr-only"
                       onChange={async (e) => {
-                        const raw = e.target.files?.[0]
+                        const input = e.target
+                        const raw = input.files?.[0]
                         if (!raw) return
-                        const file = await convertHeicToJpeg(raw)
-                        if (createFotoPreview?.startsWith('blob:')) URL.revokeObjectURL(createFotoPreview)
-                        setCreateFotoFile(file)
-                        setCreateFotoPreview(URL.createObjectURL(file))
+                        setCreateUploadError(null)
+                        setIsConvertingCreateFoto(true)
+                        try {
+                          const file = await convertHeicToJpeg(raw)
+                          if (createFotoPreview?.startsWith('blob:')) URL.revokeObjectURL(createFotoPreview)
+                          setCreateFotoFile(file)
+                          setCreateFotoPreview(URL.createObjectURL(file))
+                        } catch (err) {
+                          setCreateUploadError(err instanceof Error ? err.message : 'Gagal memproses foto destinasi.')
+                        } finally {
+                          setIsConvertingCreateFoto(false)
+                          input.value = ''
+                        }
                       }}
                     />
-                    <p className="text-slate-400 text-[10px] mt-1">JPG, PNG, WebP. Maks 20 MB.</p>
+                    <p className="text-slate-400 text-[10px] mt-1">JPG, PNG, WebP, HEIC (otomatis dikonversi ke JPG). Maks 20 MB.</p>
                   </div>
                 </div>
               </div>
@@ -541,11 +574,17 @@ export default function WisataDashboardClient({ wisataList, bookings, activeTab:
                 </label>
                 <label
                   htmlFor="create_galeri_input"
-                  className="flex items-center gap-2 px-3 py-2.5 rounded-lg border border-dashed border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-semibold cursor-pointer transition-colors w-full mb-2"
+                  className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border text-xs font-semibold transition-colors w-full mb-2 ${isConvertingCreateGaleri ? 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed dark:border-slate-800 dark:bg-slate-900/50 opacity-60' : 'border-dashed border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 cursor-pointer'}`}
                 >
-                  <ImageIcon className="w-3.5 h-3.5 flex-shrink-0" />
+                  {isConvertingCreateGaleri ? (
+                    <RefreshCw className="w-3.5 h-3.5 flex-shrink-0 animate-spin" />
+                  ) : (
+                    <ImageIcon className="w-3.5 h-3.5 flex-shrink-0" />
+                  )}
                   <span>
-                    {createGaleriFiles.length > 0
+                    {isConvertingCreateGaleri
+                      ? 'Mengonversi foto HEIC…'
+                      : createGaleriFiles.length > 0
                       ? `${createGaleriFiles.length} foto dipilih`
                       : 'Pilih beberapa foto galeri sekaligus…'}
                   </span>
@@ -553,16 +592,38 @@ export default function WisataDashboardClient({ wisataList, bookings, activeTab:
                 <input
                   id="create_galeri_input"
                   type="file"
-                  accept="image/*,.heic,.heif"
+                  accept="image/*,.heic,.heif,.hif"
                   multiple
+                  disabled={isConvertingCreateGaleri}
                   className="sr-only"
                   onChange={async (e) => {
-                    const rawFiles = Array.from(e.target.files || [])
+                    const input = e.target
+                    const rawFiles = Array.from(input.files || [])
                     if (rawFiles.length === 0) return
-                    const files = await Promise.all(rawFiles.map(convertHeicToJpeg))
-                    createGaleriPreviews.forEach((u) => { if (u.startsWith('blob:')) URL.revokeObjectURL(u) })
-                    setCreateGaleriFiles(files)
-                    setCreateGaleriPreviews(files.map((f) => URL.createObjectURL(f)))
+                    setCreateUploadError(null)
+                    setIsConvertingCreateGaleri(true)
+                    try {
+                      const converted: File[] = []
+                      const errors: string[] = []
+                      for (const raw of rawFiles) {
+                        try {
+                          converted.push(await convertHeicToJpeg(raw))
+                        } catch (err) {
+                          errors.push(err instanceof Error ? err.message : `Gagal memproses "${raw.name}".`)
+                        }
+                      }
+                      if (converted.length > 0) {
+                        createGaleriPreviews.forEach((u) => { if (u.startsWith('blob:')) URL.revokeObjectURL(u) })
+                        setCreateGaleriFiles(converted)
+                        setCreateGaleriPreviews(converted.map((f) => URL.createObjectURL(f)))
+                      }
+                      if (errors.length > 0) {
+                        setCreateUploadError(errors.join(' '))
+                      }
+                    } finally {
+                      setIsConvertingCreateGaleri(false)
+                      input.value = ''
+                    }
                   }}
                 />
                 {createGaleriPreviews.length > 0 && (
@@ -588,8 +649,8 @@ export default function WisataDashboardClient({ wisataList, bookings, activeTab:
                 )}
               </div>
               <div className="pt-4 border-t border-slate-200 flex justify-end gap-3 dark:border-slate-800">
-                <button type="button" onClick={() => setIsCreateOpen(false)} className="bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-sm font-semibold px-4 py-2 rounded-lg cursor-pointer dark:bg-slate-950 dark:border-slate-800 dark:hover:bg-slate-900 dark:text-slate-300">Batal</button>
-                <button type="submit" disabled={isCreatePending} className="bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-sm font-semibold px-4 py-2 rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50">
+                <button type="button" onClick={() => { setIsCreateOpen(false); setCreateUploadError(null) }} className="bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-sm font-semibold px-4 py-2 rounded-lg cursor-pointer dark:bg-slate-950 dark:border-slate-800 dark:hover:bg-slate-900 dark:text-slate-300">Batal</button>
+                <button type="submit" disabled={isCreatePending || isConvertingCreate} className="bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-sm font-semibold px-4 py-2 rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50">
                   {isCreatePending ? <div className="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" /> : <span>Simpan</span>}
                 </button>
               </div>
@@ -607,14 +668,15 @@ export default function WisataDashboardClient({ wisataList, bookings, activeTab:
                 <Landmark className="w-5 h-5 text-emerald-400" />
                 Ubah Detail Wisata
               </h2>
-              <button onClick={() => { setIsEditOpen(false); setSelectedWisata(null) }} className="text-slate-500 hover:text-slate-950 cursor-pointer dark:text-slate-400 dark:hover:text-white">
+              <button onClick={() => { setIsEditOpen(false); setSelectedWisata(null); setEditUploadError(null) }} className="text-slate-500 hover:text-slate-950 cursor-pointer dark:text-slate-400 dark:hover:text-white">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form action={editFormAction} className="p-6 space-y-4">
-              {editState?.error && (
+              {(editState?.error || editUploadError) && (
                 <div className="bg-red-500/15 border border-red-500/30 text-red-400 text-xs p-3 rounded-lg flex items-center gap-2 font-medium">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0" />{editState.error}
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{editUploadError || editState?.error}</span>
                 </div>
               )}
               <input type="hidden" name="id" value={selectedWisata.id} />
@@ -650,25 +712,46 @@ export default function WisataDashboardClient({ wisataList, bookings, activeTab:
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <label htmlFor="edit_foto_input" className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer transition-colors dark:border-slate-700 dark:bg-slate-950 dark:hover:bg-slate-900 dark:text-slate-300">
-                      <Camera className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
-                      <span className="truncate">{editFotoFile ? editFotoFile.name : 'Ganti foto destinasi…'}</span>
+                    <label htmlFor="edit_foto_input" className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${isConvertingEditFoto ? 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed dark:border-slate-800 dark:bg-slate-900/50 opacity-60' : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer dark:border-slate-700 dark:bg-slate-950 dark:hover:bg-slate-900 dark:text-slate-300'}`}>
+                      {isConvertingEditFoto ? (
+                        <RefreshCw className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0 animate-spin" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {isConvertingEditFoto
+                          ? 'Mengonversi foto HEIC…'
+                          : editFotoFile
+                          ? editFotoFile.name
+                          : 'Ganti foto destinasi…'}
+                      </span>
                     </label>
                     <input
                       id="edit_foto_input"
                       type="file"
-                      accept="image/*,.heic,.heif"
+                      accept="image/*,.heic,.heif,.hif"
+                      disabled={isConvertingEditFoto}
                       className="sr-only"
                       onChange={async (e) => {
-                        const raw = e.target.files?.[0]
+                        const input = e.target
+                        const raw = input.files?.[0]
                         if (!raw) return
-                        const file = await convertHeicToJpeg(raw)
-                        if (editFotoPreview?.startsWith('blob:')) URL.revokeObjectURL(editFotoPreview)
-                        setEditFotoFile(file)
-                        setEditFotoPreview(URL.createObjectURL(file))
+                        setEditUploadError(null)
+                        setIsConvertingEditFoto(true)
+                        try {
+                          const file = await convertHeicToJpeg(raw)
+                          if (editFotoPreview?.startsWith('blob:')) URL.revokeObjectURL(editFotoPreview)
+                          setEditFotoFile(file)
+                          setEditFotoPreview(URL.createObjectURL(file))
+                        } catch (err) {
+                          setEditUploadError(err instanceof Error ? err.message : 'Gagal memproses foto destinasi.')
+                        } finally {
+                          setIsConvertingEditFoto(false)
+                          input.value = ''
+                        }
                       }}
                     />
-                    <p className="text-slate-400 text-[10px] mt-1">Biarkan kosong untuk mempertahankan foto saat ini.</p>
+                    <p className="text-slate-400 text-[10px] mt-1">Biarkan kosong untuk mempertahankan foto saat ini. Mendukung HEIC (otomatis dikonversi ke JPG).</p>
                   </div>
                 </div>
               </div>
@@ -702,11 +785,17 @@ export default function WisataDashboardClient({ wisataList, bookings, activeTab:
                 )}
                 <label
                   htmlFor="edit_galeri_input"
-                  className="flex items-center gap-2 px-3 py-2.5 rounded-lg border border-dashed border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-semibold cursor-pointer transition-colors w-full mb-2"
+                  className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border text-xs font-semibold transition-colors w-full mb-2 ${isConvertingEditGaleri ? 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed dark:border-slate-800 dark:bg-slate-900/50 opacity-60' : 'border-dashed border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 cursor-pointer'}`}
                 >
-                  <ImageIcon className="w-3.5 h-3.5 flex-shrink-0" />
+                  {isConvertingEditGaleri ? (
+                    <RefreshCw className="w-3.5 h-3.5 flex-shrink-0 animate-spin" />
+                  ) : (
+                    <ImageIcon className="w-3.5 h-3.5 flex-shrink-0" />
+                  )}
                   <span>
-                    {editGaleriFiles.length > 0
+                    {isConvertingEditGaleri
+                      ? 'Mengonversi foto HEIC…'
+                      : editGaleriFiles.length > 0
                       ? `${editGaleriFiles.length} foto baru dipilih`
                       : 'Pilih foto galeri tambahan…'}
                   </span>
@@ -714,16 +803,38 @@ export default function WisataDashboardClient({ wisataList, bookings, activeTab:
                 <input
                   id="edit_galeri_input"
                   type="file"
-                  accept="image/*,.heic,.heif"
+                  accept="image/*,.heic,.heif,.hif"
                   multiple
+                  disabled={isConvertingEditGaleri}
                   className="sr-only"
                   onChange={async (e) => {
-                    const rawFiles = Array.from(e.target.files || [])
+                    const input = e.target
+                    const rawFiles = Array.from(input.files || [])
                     if (rawFiles.length === 0) return
-                    const files = await Promise.all(rawFiles.map(convertHeicToJpeg))
-                    editGaleriPreviews.forEach((u) => { if (u.startsWith('blob:')) URL.revokeObjectURL(u) })
-                    setEditGaleriFiles(files)
-                    setEditGaleriPreviews(files.map((f) => URL.createObjectURL(f)))
+                    setEditUploadError(null)
+                    setIsConvertingEditGaleri(true)
+                    try {
+                      const converted: File[] = []
+                      const errors: string[] = []
+                      for (const raw of rawFiles) {
+                        try {
+                          converted.push(await convertHeicToJpeg(raw))
+                        } catch (err) {
+                          errors.push(err instanceof Error ? err.message : `Gagal memproses "${raw.name}".`)
+                        }
+                      }
+                      if (converted.length > 0) {
+                        editGaleriPreviews.forEach((u) => { if (u.startsWith('blob:')) URL.revokeObjectURL(u) })
+                        setEditGaleriFiles(converted)
+                        setEditGaleriPreviews(converted.map((f) => URL.createObjectURL(f)))
+                      }
+                      if (errors.length > 0) {
+                        setEditUploadError(errors.join(' '))
+                      }
+                    } finally {
+                      setIsConvertingEditGaleri(false)
+                      input.value = ''
+                    }
                   }}
                 />
                 {editGaleriPreviews.length > 0 && (
@@ -750,8 +861,8 @@ export default function WisataDashboardClient({ wisataList, bookings, activeTab:
                 <p className="text-slate-400 text-[10px] mt-1.5">Foto galeri lama akan tetap dipertahankan. Foto baru akan ditambahkan.</p>
               </div>
               <div className="pt-4 border-t border-slate-200 flex justify-end gap-3 dark:border-slate-800">
-                <button type="button" onClick={() => { setIsEditOpen(false); setSelectedWisata(null) }} className="bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-sm font-semibold px-4 py-2 rounded-lg cursor-pointer dark:bg-slate-950 dark:border-slate-800 dark:hover:bg-slate-900 dark:text-slate-300">Batal</button>
-                <button type="submit" disabled={isEditPending} className="bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-sm font-semibold px-4 py-2 rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50">
+                <button type="button" onClick={() => { setIsEditOpen(false); setSelectedWisata(null); setEditUploadError(null) }} className="bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-sm font-semibold px-4 py-2 rounded-lg cursor-pointer dark:bg-slate-950 dark:border-slate-800 dark:hover:bg-slate-900 dark:text-slate-300">Batal</button>
+                <button type="submit" disabled={isEditPending || isConvertingEdit} className="bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-sm font-semibold px-4 py-2 rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50">
                   {isEditPending ? <div className="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" /> : <span>Simpan Perubahan</span>}
                 </button>
               </div>
